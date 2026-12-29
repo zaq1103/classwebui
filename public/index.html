@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>课堂课件库 · ClassWebUI</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- 主界面：上方仅作展示，所有按钮集中在中下方，方便希沃白板触控 -->
+  <div id="libraryView" class="library-view">
+    <header class="display-header">
+      <div class="brand-row">
+        <div class="brand-badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="2" y="3" width="20" height="14" rx="2.5"></rect>
+            <path d="M8 21h8M12 17v4"></path>
+            <path d="M7 9.5l3 3 5-5"></path>
+          </svg>
+        </div>
+        <div class="header-text">
+          <h1 id="currentFolderTitle" class="page-title">全部课件</h1>
+          <p id="currentFolderMeta" class="page-meta">正在加载课件库…</p>
+        </div>
+      </div>
+      <div id="storageBadge" class="storage-badge" title="当前存储模式">本地存储</div>
+    </header>
+
+    <main id="contentArea" class="content-area">
+      <!-- 文件夹区域 -->
+      <section id="foldersSection" class="section-block hidden">
+        <div class="section-label">文件夹</div>
+        <div id="foldersGrid" class="folders-grid"></div>
+      </section>
+
+      <!-- 课件区域 -->
+      <section id="itemsSection" class="section-block hidden">
+        <div class="section-label">课件</div>
+        <div id="itemsGrid" class="items-grid"></div>
+      </section>
+
+      <!-- 空状态 -->
+      <div id="emptyState" class="empty-state hidden">
+        <div class="empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="52" height="52" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+            <path d="M12 11v6M9 14h6"></path>
+          </svg>
+        </div>
+        <h2 class="empty-title">这个文件夹还是空的</h2>
+        <p class="empty-desc">点击屏幕下方的「上传课件」添加 HTML 课件、附带视频或 ZIP 压缩包</p>
+        <div class="empty-actions">
+          <button type="button" class="btn btn-primary btn-lg" data-action="open-upload">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>
+            上传课件
+          </button>
+          <button type="button" class="btn btn-secondary btn-lg" data-action="open-new-folder">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg>
+            新建文件夹
+          </button>
+        </div>
+      </div>
+    </main>
+
+    <!-- 希沃白板友好：底部固定操作栏（所有主要按键都在屏幕最下端） -->
+    <nav class="bottom-dock" aria-label="课件库底部操作栏">
+      <div class="dock-left">
+        <button id="btnHome" type="button" class="dock-btn" title="回到根目录">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"/><path d="M5 9.5V20a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V9.5"/></svg>
+          <span>首页</span>
+        </button>
+        <button id="btnBackUp" type="button" class="dock-btn" disabled title="返回上一级">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+          <span>上一级</span>
+        </button>
+      </div>
+
+      <div id="dockBreadcrumbs" class="dock-breadcrumbs" aria-label="当前路径"></div>
+
+      <div class="dock-right">
+        <button id="btnNewFolder" type="button" class="dock-btn dock-btn-soft">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg>
+          <span>新建文件夹</span>
+        </button>
+        <button id="btnOpenUpload" type="button" class="dock-btn dock-btn-primary">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M4 20h16"/></svg>
+          <span>上传课件</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- 课件播放视图：全屏嵌入，控制条固定在底部且可收起 -->
+  <div id="viewerView" class="viewer-view hidden" aria-hidden="true">
+    <iframe
+      id="coursewareFrame"
+      class="courseware-frame"
+      title="课件预览"
+      allow="fullscreen; autoplay; microphone; camera; picture-in-picture"
+      allowfullscreen
+    ></iframe>
+
+    <div id="viewerDock" class="viewer-dock">
+      <button id="btnViewerToggle" type="button" class="viewer-fab" title="展开课件菜单">
+        <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        <span>课件菜单</span>
+      </button>
+
+      <div id="viewerPanel" class="viewer-panel">
+        <button id="btnViewerBack" type="button" class="viewer-btn viewer-btn-primary">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+          <span>返回课件库</span>
+        </button>
+        <span id="viewerTitle" class="viewer-title">课件</span>
+        <button id="btnViewerReload" type="button" class="viewer-btn" title="重新加载课件">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+          <span>刷新</span>
+        </button>
+        <button id="btnViewerFullscreen" type="button" class="viewer-btn" title="切换全屏">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></svg>
+          <span id="viewerFullscreenText">全屏</span>
+        </button>
+        <a id="btnViewerNewTab" href="#" target="_blank" rel="noopener" class="viewer-btn" title="在新标签页打开">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><path d="M15 3h6v6M10 14L21 3"/></svg>
+          <span>新标签</span>
+        </a>
+        <button id="btnViewerCollapse" type="button" class="viewer-btn viewer-btn-muted" title="收起控制条">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          <span>收起</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 通用底部抽屉遮罩 -->
+  <div id="sheetBackdrop" class="sheet-backdrop hidden"></div>
+
+  <!-- 上传课件底部抽屉 -->
+  <section id="uploadSheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="uploadSheetTitle">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <h2 id="uploadSheetTitle" class="sheet-title">上传课件</h2>
+      <p id="uploadTargetFolder" class="sheet-subtitle">上传到：全部课件</p>
+    </div>
+
+    <div class="sheet-body">
+      <div id="dropZone" class="drop-zone">
+        <div class="pick-buttons">
+          <button id="btnPickFiles" type="button" class="pick-btn pick-btn-blue">
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M10 15l2 2 4-4"/></svg>
+            <strong>选择 HTML / 视频文件</strong>
+            <span>支持多选，如课件 + mp4 视频</span>
+          </button>
+
+          <button id="btnPickFolder" type="button" class="pick-btn pick-btn-amber">
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+            <strong>选择整个课件文件夹</strong>
+            <span>保留视频、图片、CSS 子目录</span>
+          </button>
+
+          <button id="btnPickZip" type="button" class="pick-btn pick-btn-emerald">
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8v13H3V8"/><path d="M1 3h22v5H1z"/><path d="M10 12h4"/></svg>
+            <strong>上传 ZIP 压缩包</strong>
+            <span>自动解压并识别入口 HTML</span>
+          </button>
+        </div>
+
+        <input id="inputFiles" type="file" multiple hidden accept=".html,.htm,.mp4,.webm,.mov,.m4v,.ogv,.ogg,.mp3,.wav,.png,.jpg,.jpeg,.gif,.svg,.webp,.css,.js,.json,.pdf,.woff,.woff2,.ttf,.zip" />
+        <input id="inputFolder" type="file" webkitdirectory multiple hidden />
+        <input id="inputZip" type="file" accept=".zip" hidden />
+      </div>
+
+      <div id="selectedFilesBox" class="selected-files hidden">
+        <div class="selected-summary">
+          <span id="selectedSummaryText">已选择 0 个文件</span>
+          <button id="btnClearSelection" type="button" class="text-btn">清空重选</button>
+        </div>
+        <ul id="selectedFilesList" class="selected-list"></ul>
+      </div>
+
+      <div class="form-grid">
+        <label class="form-field">
+          <span>课件名称（可选，留空自动识别）</span>
+          <input id="uploadTitleInput" type="text" class="text-input" placeholder="例如：第三课 声音的产生与传播" maxlength="120" />
+        </label>
+
+        <label id="entrySelectField" class="form-field hidden">
+          <span>入口 HTML 页面</span>
+          <select id="uploadEntrySelect" class="text-input"></select>
+        </label>
+      </div>
+
+      <div id="uploadProgressWrap" class="progress-wrap hidden">
+        <div class="progress-bar"><div id="uploadProgressBar" class="progress-fill"></div></div>
+        <p id="uploadProgressText" class="progress-text">正在上传… 0%</p>
+      </div>
+    </div>
+
+    <div class="sheet-footer">
+      <button type="button" class="btn btn-secondary btn-lg" data-action="close-sheets">取消</button>
+      <button id="btnStartUpload" type="button" class="btn btn-primary btn-lg" disabled>开始上传</button>
+    </div>
+  </section>
+
+  <!-- 新建文件夹 / 重命名 底部抽屉 -->
+  <section id="inputSheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="inputSheetTitle">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <h2 id="inputSheetTitle" class="sheet-title">新建文件夹</h2>
+    </div>
+    <div class="sheet-body">
+      <label class="form-field">
+        <span id="inputSheetLabel">文件夹名称</span>
+        <input id="inputSheetField" type="text" class="text-input text-input-lg" placeholder="例如：五年级上册 / 公开课" maxlength="120" />
+      </label>
+    </div>
+    <div class="sheet-footer">
+      <button type="button" class="btn btn-secondary btn-lg" data-action="close-sheets">取消</button>
+      <button id="btnConfirmInput" type="button" class="btn btn-primary btn-lg">确定</button>
+    </div>
+  </section>
+
+  <!-- 管理菜单 底部抽屉 -->
+  <section id="manageSheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="manageSheetTitle">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <h2 id="manageSheetTitle" class="sheet-title">管理</h2>
+      <p id="manageSheetSubtitle" class="sheet-subtitle"></p>
+    </div>
+    <div id="manageActions" class="sheet-body action-list"></div>
+    <div class="sheet-footer">
+      <button type="button" class="btn btn-secondary btn-lg btn-block" data-action="close-sheets">关闭</button>
+    </div>
+  </section>
+
+  <!-- 移动到文件夹 底部抽屉 -->
+  <section id="moveSheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="moveSheetTitle">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <h2 id="moveSheetTitle" class="sheet-title">移动到文件夹</h2>
+      <p id="moveSheetSubtitle" class="sheet-subtitle">选择目标位置</p>
+    </div>
+    <div id="moveFolderList" class="sheet-body folder-picker-list"></div>
+    <div class="sheet-footer">
+      <button type="button" class="btn btn-secondary btn-lg btn-block" data-action="close-sheets">取消</button>
+    </div>
+  </section>
+
+  <!-- 查看/追加课件文件 底部抽屉 -->
+  <section id="filesSheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="filesSheetTitle">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <h2 id="filesSheetTitle" class="sheet-title">课件内文件</h2>
+      <p id="filesSheetSubtitle" class="sheet-subtitle">可追加视频、图片或辅助网页文件</p>
+    </div>
+    <div class="sheet-body">
+      <ul id="courseFilesList" class="course-files-list"></ul>
+      <input id="inputAppendFiles" type="file" multiple hidden />
+    </div>
+    <div class="sheet-footer">
+      <button type="button" class="btn btn-secondary btn-lg" data-action="close-sheets">关闭</button>
+      <button id="btnAppendFiles" type="button" class="btn btn-primary btn-lg">追加视频/文件</button>
+    </div>
+  </section>
+
+  <!-- 底部消息提示（不放在高处） -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
