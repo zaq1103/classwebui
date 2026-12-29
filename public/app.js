@@ -163,7 +163,6 @@
   }
 
   function clearAdminAuth() {
-    clearTimeout(state.authExpireTimer);
     state.adminToken = '';
     state.authenticated = !state.passwordRequired;
     sessionStorage.removeItem(ADMIN_TOKEN_KEY);
@@ -213,15 +212,6 @@
       state.authenticated = true;
       if (state.adminToken) {
         sessionStorage.setItem(ADMIN_TOKEN_KEY, state.adminToken);
-        const expiresAt = Number(state.adminToken.split('.')[0]);
-        const remain = expiresAt - Date.now();
-        if (Number.isFinite(remain) && remain > 0) {
-          clearTimeout(state.authExpireTimer);
-          state.authExpireTimer = setTimeout(() => {
-            clearAdminAuth();
-            showToast('管理验证已满 5 分钟，已自动锁定');
-          }, remain);
-        }
       }
       updateLockButton();
       const next = state.pendingAdminAction;
