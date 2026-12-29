@@ -10,6 +10,8 @@ const { StorageService, normalizeRelPath, encodePathSegments } = require('./stor
 
 const PORT = Number(process.env.PORT) || 3000;
 const MAX_UPLOAD_FILE_SIZE = Number(process.env.MAX_UPLOAD_FILE_SIZE) || 500 * 1024 * 1024;
+const ADMIN_PASSWORD = String(process.env.ADMIN_PASSWORD || '').trim();
+const TOKEN_TTL_MS = 5 * 60 * 1000; // 5 minutes
 const TMP_UPLOAD_DIR = path.join(os.tmpdir(), 'classwebui-uploads');
 
 fs.mkdirSync(TMP_UPLOAD_DIR, { recursive: true });
@@ -41,6 +43,57 @@ const HTML_EXTS = new Set(['.html', '.htm']);
 
 function genId(prefix) {
   return `${prefix}_${crypto.randomBytes(5).toString('hex')}`;
+}
+
+function safeEqualString(a, b) {
+  const bufA = Buffer.from(String(a || ''), 'utf8');
+  const bufB = Buffer.from(String(b || ''), 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+function createAdminToken() {
+  const expiresAt = Date.now() + TOKEN_TTL_MS;
+  const payload = String(expiresAt);
+  const sig = crypto.createHmac('sha256', ADMIN_PASSWORD).update(`classwebui:${payload}`).digest('hex');
+  return `${payload}.${sig}`;
+}
+
+function verifyAdminToken(token) {
+  if (!ADMIN_PASSWORD) return true;
+  if (!token || typeof token !== 'string') return false;
+  const dot = token.indexOf('.');
+  if (dot <= 0) return false;
+  const payload = token.slice(0, dot);
+  const sig = token.slice(dot + 1);
+  const expiresAt = Number(payload);
+  if (!Number.isFinite(expiresAt) || expiresAt < Date.now()) return false;
+  const expected = crypto.createHmac('sha256', ADMIN_PASSWORD).update(`classwebui:${payload}`).digest('hex');
+  return safeEqualString(sig, expected);
+}
+
+function isRequestAdminAuthenticated(req) {
+  if (!ADMIN_PASSWORD) return true;
+  const authHeader = req.headers.authorization || '';
+  if (authHeader.startsWith('Bearer ')) {
+    if (verifyAdminToken(authHeader.slice(7).trim())) return true;
+  }
+  const tokenHeader = req.headers['x-admin-token'];
+  if (typeof tokenHeader === 'string' && verifyAdminToken(tokenHeader.trim())) return true;
+  const passHeader = req.headers['x-admin-password'];
+  if (typeof passHeader === 'string' && safeEqualString(passHeader, ADMIN_PASSWORD)) return true;
+  return false;
+}
+
+function requireAdmin(req, res, next) {
+  if (isRequestAdminAuthenticated(req)) {
+    next();
+    return;
+  }
+  res.status(401).json({
+    error: '请先输入管理密码再修改课件',
+    code: 'ADMIN_AUTH_REQUIRED',
+  });
 }
 
 // Fix multer latin1 filename encoding for Chinese/UTF-8 names when needed
@@ -197,7 +250,33 @@ app.get('/api/health', (req, res) => {
   res.json({
     ok: true,
     storageMode: storage.mode,
+    passwordRequired: Boolean(ADMIN_PASSWORD),
     timestamp: new Date().toISOString(),
+  });
+});
+
+app.get('/api/auth/status', (req, res) => {
+  res.json({
+    passwordRequired: Boolean(ADMIN_PASSWORD),
+    authenticated: isRequestAdminAuthenticated(req),
+  });
+});
+
+app.post('/api/auth/verify', (req, res) => {
+  if (!ADMIN_PASSWORD) {
+    res.json({ ok: true, passwordRequired: false, authenticated: true, token: '' });
+    return;
+  }
+  const password = String((req.body && req.body.password) || '');
+  if (!safeEqualString(password, ADMIN_PASSWORD)) {
+    res.status(401).json({ error: '管理密码不正确，请重试' });
+    return;
+  }
+  res.json({
+    ok: true,
+    passwordRequired: true,
+    authenticated: true,
+    token: createAdminToken(),
   });
 });
 
@@ -237,10 +316,12 @@ app.get('/api/items', (req, res) => {
     items: childItems,
     allFolders: [...store.folders].sort((a, b) => a.name.localeCompare(b.name, 'zh-CN')),
     storageMode: storage.mode,
+    passwordRequired: Boolean(ADMIN_PASSWORD),
+    authenticated: isRequestAdminAuthenticated(req),
   });
 });
 
-app.post('/api/folders', async (req, res) => {
+app.post('/api/folders', requireAdmin, async (req, res) => {
   try {
     const name = String(req.body.name || '').trim();
     const parentId = req.body.parentId ? String(req.body.parentId) : null;
@@ -270,7 +351,7 @@ app.post('/api/folders', async (req, res) => {
   }
 });
 
-app.patch('/api/folders/:id', async (req, res) => {
+app.patch('/api/folders/:id', requireAdmin, async (req, res) => {
   try {
     const store = storage.getStore();
     const folder = store.folders.find((f) => f.id === req.params.id);
@@ -313,7 +394,7 @@ app.patch('/api/folders/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/folders/:id', async (req, res) => {
+app.delete('/api/folders/:id', requireAdmin, async (req, res) => {
   try {
     const store = storage.getStore();
     const targetId = req.params.id;
@@ -340,7 +421,7 @@ app.delete('/api/folders/:id', async (req, res) => {
   }
 });
 
-app.post('/api/upload', upload.array('files', 500), async (req, res) => {
+app.post('/api/upload', requireAdmin, upload.array('files', 500), async (req, res) => {
   const uploadedFiles = req.files || [];
   try {
     if (uploadedFiles.length === 0) {
@@ -497,7 +578,7 @@ app.post('/api/upload', upload.array('files', 500), async (req, res) => {
 });
 
 // Append extra files (e.g., video/assets) to an existing courseware bundle
-app.post('/api/items/:id/files', upload.array('files', 200), async (req, res) => {
+app.post('/api/items/:id/files', requireAdmin, upload.array('files', 200), async (req, res) => {
   const uploadedFiles = req.files || [];
   try {
     const store = storage.getStore();
@@ -559,7 +640,7 @@ app.get('/api/items/:id/files', async (req, res) => {
   }
 });
 
-app.patch('/api/items/:id', async (req, res) => {
+app.patch('/api/items/:id', requireAdmin, async (req, res) => {
   try {
     const store = storage.getStore();
     const item = store.items.find((it) => it.id === req.params.id);
@@ -603,7 +684,7 @@ app.patch('/api/items/:id', async (req, res) => {
   }
 });
 
-app.delete('/api/items/:id', async (req, res) => {
+app.delete('/api/items/:id', requireAdmin, async (req, res) => {
   try {
     const store = storage.getStore();
     const idx = store.items.findIndex((it) => it.id === req.params.id);

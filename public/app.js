@@ -1,4 +1,6 @@
 (() => {
+  const ADMIN_TOKEN_KEY = 'classwebui_admin_token';
+
   const state = {
     currentFolderId: null,
     currentFolder: null,
@@ -7,6 +9,10 @@
     items: [],
     allFolders: [],
     storageMode: 'local',
+    passwordRequired: false,
+    authenticated: true,
+    adminToken: sessionStorage.getItem(ADMIN_TOKEN_KEY) || '',
+    pendingAdminAction: null,
     selectedFiles: [], // Array<{ file: File, relPath: string }>
     inputMode: null, // 'new-folder' | 'rename-folder' | 'rename-item'
     inputTargetId: null,
@@ -30,6 +36,7 @@
     btnHome: document.getElementById('btnHome'),
     btnBackUp: document.getElementById('btnBackUp'),
     dockBreadcrumbs: document.getElementById('dockBreadcrumbs'),
+    btnLockAdmin: document.getElementById('btnLockAdmin'),
     btnNewFolder: document.getElementById('btnNewFolder'),
     btnOpenUpload: document.getElementById('btnOpenUpload'),
 
@@ -87,6 +94,11 @@
     inputAppendFiles: document.getElementById('inputAppendFiles'),
     btnAppendFiles: document.getElementById('btnAppendFiles'),
 
+    authSheet: document.getElementById('authSheet'),
+    authPasswordInput: document.getElementById('authPasswordInput'),
+    authErrorText: document.getElementById('authErrorText'),
+    btnConfirmAuth: document.getElementById('btnConfirmAuth'),
+
     toast: document.getElementById('toast'),
   };
 
@@ -131,10 +143,108 @@
 
   function closeAllSheets() {
     els.sheetBackdrop.classList.add('hidden');
-    [els.uploadSheet, els.inputSheet, els.manageSheet, els.moveSheet, els.filesSheet].forEach((el) => {
+    [els.uploadSheet, els.inputSheet, els.manageSheet, els.moveSheet, els.filesSheet, els.authSheet].forEach((el) => {
       el.classList.add('hidden');
     });
     state.confirmDeleteArmed = false;
+  }
+
+  function getAuthHeaders(extra = {}) {
+    const headers = { ...extra };
+    if (state.adminToken) {
+      headers.Authorization = `Bearer ${state.adminToken}`;
+    }
+    return headers;
+  }
+
+  function updateLockButton() {
+    const showLock = state.passwordRequired && state.authenticated;
+    els.btnLockAdmin.classList.toggle('hidden', !showLock);
+  }
+
+  function clearAdminAuth() {
+    clearTimeout(state.authExpireTimer);
+    state.adminToken = '';
+    state.authenticated = !state.passwordRequired;
+    sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+    updateLockButton();
+  }
+
+  function openAuthSheet(onSuccess = null) {
+    state.pendingAdminAction = onSuccess;
+    els.authPasswordInput.value = '';
+    els.authErrorText.classList.add('hidden');
+    els.authErrorText.textContent = '';
+    openSheet(els.authSheet);
+    setTimeout(() => els.authPasswordInput.focus(), 120);
+  }
+
+  function ensureAdminAuth(actionFn) {
+    if (!state.passwordRequired || state.authenticated) {
+      actionFn();
+      return;
+    }
+    openAuthSheet(actionFn);
+  }
+
+  async function submitAdminAuth() {
+    const password = els.authPasswordInput.value;
+    if (!password) {
+      els.authErrorText.textContent = '请输入管理密码';
+      els.authErrorText.classList.remove('hidden');
+      return;
+    }
+    els.btnConfirmAuth.disabled = true;
+    try {
+      const res = await fetch('/api/auth/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        els.authErrorText.textContent = data.error || '密码不正确';
+        els.authErrorText.classList.remove('hidden');
+        els.authPasswordInput.select();
+        return;
+      }
+      state.adminToken = data.token || '';
+      state.passwordRequired = Boolean(data.passwordRequired);
+      state.authenticated = true;
+      if (state.adminToken) {
+        sessionStorage.setItem(ADMIN_TOKEN_KEY, state.adminToken);
+        const expiresAt = Number(state.adminToken.split('.')[0]);
+        const remain = expiresAt - Date.now();
+        if (Number.isFinite(remain) && remain > 0) {
+          clearTimeout(state.authExpireTimer);
+          state.authExpireTimer = setTimeout(() => {
+            clearAdminAuth();
+            showToast('管理验证已满 5 分钟，已自动锁定');
+          }, remain);
+        }
+      }
+      updateLockButton();
+      const next = state.pendingAdminAction;
+      state.pendingAdminAction = null;
+      closeAllSheets();
+      showToast('已解锁管理权限');
+      if (typeof next === 'function') next();
+    } catch {
+      els.authErrorText.textContent = '网络错误，请重试';
+      els.authErrorText.classList.remove('hidden');
+    } finally {
+      els.btnConfirmAuth.disabled = false;
+    }
+  }
+
+  async function adminFetch(url, options = {}) {
+    const headers = getAuthHeaders(options.headers || {});
+    const res = await fetch(url, { ...options, headers });
+    if (res.status === 401) {
+      state.passwordRequired = true;
+      clearAdminAuth();
+    }
+    return res;
   }
 
   function openSheet(sheetEl) {
@@ -145,7 +255,7 @@
 
   async function fetchFolder(folderId = null, updateHash = true) {
     const query = folderId ? `?folderId=${encodeURIComponent(folderId)}` : '';
-    const res = await fetch(`/api/items${query}`);
+    const res = await fetch(`/api/items${query}`, { headers: getAuthHeaders() });
     if (res.status === 404 && folderId) {
       showToast('文件夹不存在，已返回根目录', true);
       return fetchFolder(null, true);
@@ -161,6 +271,12 @@
     state.items = data.items || [];
     state.allFolders = data.allFolders || [];
     state.storageMode = data.storageMode || 'local';
+    state.passwordRequired = Boolean(data.passwordRequired);
+    state.authenticated = Boolean(data.authenticated);
+    if (!state.authenticated && state.passwordRequired && state.adminToken) {
+      clearAdminAuth();
+    }
+    updateLockButton();
 
     if (updateHash) {
       window.location.hash = state.currentFolderId ? `folder=${encodeURIComponent(state.currentFolderId)}` : '';
@@ -341,14 +457,16 @@
 
   // ===== 上传逻辑 =====
   function openUploadSheet() {
-    resetUploadSelection();
-    const targetName = state.currentFolder ? state.currentFolder.name : '全部课件';
-    els.uploadTargetFolder.textContent = `上传到：${targetName}`;
-    els.uploadTitleInput.value = '';
-    els.uploadProgressWrap.classList.add('hidden');
-    els.uploadProgressBar.style.width = '0%';
-    els.btnStartUpload.disabled = true;
-    openSheet(els.uploadSheet);
+    ensureAdminAuth(() => {
+      resetUploadSelection();
+      const targetName = state.currentFolder ? state.currentFolder.name : '全部课件';
+      els.uploadTargetFolder.textContent = `上传到：${targetName}`;
+      els.uploadTitleInput.value = '';
+      els.uploadProgressWrap.classList.add('hidden');
+      els.uploadProgressBar.style.width = '0%';
+      els.btnStartUpload.disabled = true;
+      openSheet(els.uploadSheet);
+    });
   }
 
   function resetUploadSelection() {
@@ -446,6 +564,9 @@
 
     const xhr = new XMLHttpRequest();
     xhr.open('POST', '/api/upload');
+    if (state.adminToken) {
+      xhr.setRequestHeader('Authorization', `Bearer ${state.adminToken}`);
+    }
 
     xhr.upload.addEventListener('progress', (e) => {
       if (!e.lengthComputable) return;
@@ -461,6 +582,13 @@
         closeAllSheets();
         showToast('课件已上传，点击即可打开');
         await fetchFolder(state.currentFolderId, false);
+      } else if (xhr.status === 401) {
+        state.passwordRequired = true;
+        clearAdminAuth();
+        els.btnStartUpload.disabled = false;
+        els.uploadProgressText.textContent = '请先验证管理密码';
+        showToast('请先输入管理密码', true);
+        openAuthSheet(() => openUploadSheet());
       } else {
         let msg = '上传失败，请重试';
         try {
@@ -484,34 +612,40 @@
 
   // ===== 新建文件夹 / 重命名 =====
   function openNewFolderSheet() {
-    state.inputMode = 'new-folder';
-    state.inputTargetId = null;
-    els.inputSheetTitle.textContent = '新建文件夹';
-    els.inputSheetLabel.textContent = '文件夹名称';
-    els.inputSheetField.value = '';
-    els.inputSheetField.placeholder = '例如：五年级上册 / 公开课';
-    openSheet(els.inputSheet);
-    setTimeout(() => els.inputSheetField.focus(), 120);
+    ensureAdminAuth(() => {
+      state.inputMode = 'new-folder';
+      state.inputTargetId = null;
+      els.inputSheetTitle.textContent = '新建文件夹';
+      els.inputSheetLabel.textContent = '文件夹名称';
+      els.inputSheetField.value = '';
+      els.inputSheetField.placeholder = '例如：五年级上册 / 公开课';
+      openSheet(els.inputSheet);
+      setTimeout(() => els.inputSheetField.focus(), 120);
+    });
   }
 
   function openRenameFolderSheet(folder) {
-    state.inputMode = 'rename-folder';
-    state.inputTargetId = folder.id;
-    els.inputSheetTitle.textContent = '重命名文件夹';
-    els.inputSheetLabel.textContent = '新名称';
-    els.inputSheetField.value = folder.name;
-    openSheet(els.inputSheet);
-    setTimeout(() => els.inputSheetField.focus(), 120);
+    ensureAdminAuth(() => {
+      state.inputMode = 'rename-folder';
+      state.inputTargetId = folder.id;
+      els.inputSheetTitle.textContent = '重命名文件夹';
+      els.inputSheetLabel.textContent = '新名称';
+      els.inputSheetField.value = folder.name;
+      openSheet(els.inputSheet);
+      setTimeout(() => els.inputSheetField.focus(), 120);
+    });
   }
 
   function openRenameItemSheet(item) {
-    state.inputMode = 'rename-item';
-    state.inputTargetId = item.id;
-    els.inputSheetTitle.textContent = '重命名课件';
-    els.inputSheetLabel.textContent = '新名称';
-    els.inputSheetField.value = item.title;
-    openSheet(els.inputSheet);
-    setTimeout(() => els.inputSheetField.focus(), 120);
+    ensureAdminAuth(() => {
+      state.inputMode = 'rename-item';
+      state.inputTargetId = item.id;
+      els.inputSheetTitle.textContent = '重命名课件';
+      els.inputSheetLabel.textContent = '新名称';
+      els.inputSheetField.value = item.title;
+      openSheet(els.inputSheet);
+      setTimeout(() => els.inputSheetField.focus(), 120);
+    });
   }
 
   async function submitInputSheet() {
@@ -523,7 +657,7 @@
 
     try {
       if (state.inputMode === 'new-folder') {
-        const res = await fetch('/api/folders', {
+        const res = await adminFetch('/api/folders', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name: val, parentId: state.currentFolderId }),
@@ -531,7 +665,7 @@
         if (!res.ok) throw new Error((await res.json()).error || '创建失败');
         showToast('文件夹已创建');
       } else if (state.inputMode === 'rename-folder') {
-        const res = await fetch(`/api/folders/${encodeURIComponent(state.inputTargetId)}`, {
+        const res = await adminFetch(`/api/folders/${encodeURIComponent(state.inputTargetId)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ name: val }),
@@ -539,7 +673,7 @@
         if (!res.ok) throw new Error((await res.json()).error || '重命名失败');
         showToast('已更新文件夹名称');
       } else if (state.inputMode === 'rename-item') {
-        const res = await fetch(`/api/items/${encodeURIComponent(state.inputTargetId)}`, {
+        const res = await adminFetch(`/api/items/${encodeURIComponent(state.inputTargetId)}`, {
           method: 'PATCH',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ title: val }),
@@ -569,6 +703,10 @@
     addManageBtn('重命名文件夹', '', () => openRenameFolderSheet(folder));
     addManageBtn('移动到其他文件夹', '', () => openMoveSheet('folder', folder));
     addManageBtn('删除文件夹（含内部课件）', 'danger', async (btn) => {
+      if (state.passwordRequired && !state.authenticated) {
+        openAuthSheet(() => openFolderManage(folder));
+        return;
+      }
       if (!state.confirmDeleteArmed) {
         state.confirmDeleteArmed = true;
         btn.classList.remove('danger');
@@ -577,8 +715,8 @@
         return;
       }
       try {
-        const res = await fetch(`/api/folders/${encodeURIComponent(folder.id)}`, { method: 'DELETE' });
-        if (!res.ok) throw new Error('删除失败');
+        const res = await adminFetch(`/api/folders/${encodeURIComponent(folder.id)}`, { method: 'DELETE' });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || '删除失败');
         closeAllSheets();
         showToast('文件夹已删除');
         await fetchFolder(state.currentFolderId, false);
@@ -617,6 +755,10 @@
     }
 
     addManageBtn('删除课件', 'danger', async (btn) => {
+      if (state.passwordRequired && !state.authenticated) {
+        openAuthSheet(() => openItemManage(item));
+        return;
+      }
       if (!state.confirmDeleteArmed) {
         state.confirmDeleteArmed = true;
         btn.classList.remove('danger');
@@ -625,8 +767,8 @@
         return;
       }
       try {
-        const res = await fetch(`/api/items/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
-        if (!res.ok) throw new Error('删除失败');
+        const res = await adminFetch(`/api/items/${encodeURIComponent(item.id)}`, { method: 'DELETE' });
+        if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || '删除失败');
         closeAllSheets();
         showToast('课件已删除');
         await fetchFolder(state.currentFolderId, false);
@@ -678,47 +820,49 @@
   }
 
   function openMoveSheet(kind, target) {
-    els.moveSheetSubtitle.textContent = `选择「${kind === 'folder' ? target.name : target.title}」的目标位置`;
-    els.moveFolderList.innerHTML = '';
+    ensureAdminAuth(() => {
+      els.moveSheetSubtitle.textContent = `选择「${kind === 'folder' ? target.name : target.title}」的目标位置`;
+      els.moveFolderList.innerHTML = '';
 
-    const blocked = kind === 'folder' ? getDescendantIds(target.id) : new Set();
-    const currentParent = kind === 'folder' ? (target.parentId || null) : (target.folderId || null);
+      const blocked = kind === 'folder' ? getDescendantIds(target.id) : new Set();
+      const currentParent = kind === 'folder' ? (target.parentId || null) : (target.folderId || null);
 
-    const options = [{ id: null, label: '全部课件（根目录）' }];
-    state.allFolders
-      .filter((f) => !blocked.has(f.id))
-      .forEach((f) => {
-        options.push({ id: f.id, label: getFolderPathLabel(f) });
+      const options = [{ id: null, label: '全部课件（根目录）' }];
+      state.allFolders
+        .filter((f) => !blocked.has(f.id))
+        .forEach((f) => {
+          options.push({ id: f.id, label: getFolderPathLabel(f) });
+        });
+
+      options.forEach((opt) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `picker-row${opt.id === currentParent ? ' current' : ''}`;
+        btn.textContent = opt.id === currentParent ? `${opt.label}（当前位置）` : opt.label;
+        btn.addEventListener('click', async () => {
+          try {
+            const url = kind === 'folder'
+              ? `/api/folders/${encodeURIComponent(target.id)}`
+              : `/api/items/${encodeURIComponent(target.id)}`;
+            const body = kind === 'folder' ? { parentId: opt.id } : { folderId: opt.id };
+            const res = await adminFetch(url, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(body),
+            });
+            if (!res.ok) throw new Error((await res.json()).error || '移动失败');
+            closeAllSheets();
+            showToast('已移动到目标文件夹');
+            await fetchFolder(state.currentFolderId, false);
+          } catch (err) {
+            showToast(err.message || '移动失败', true);
+          }
+        });
+        els.moveFolderList.appendChild(btn);
       });
 
-    options.forEach((opt) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `picker-row${opt.id === currentParent ? ' current' : ''}`;
-      btn.textContent = opt.id === currentParent ? `${opt.label}（当前位置）` : opt.label;
-      btn.addEventListener('click', async () => {
-        try {
-          const url = kind === 'folder'
-            ? `/api/folders/${encodeURIComponent(target.id)}`
-            : `/api/items/${encodeURIComponent(target.id)}`;
-          const body = kind === 'folder' ? { parentId: opt.id } : { folderId: opt.id };
-          const res = await fetch(url, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
-          });
-          if (!res.ok) throw new Error((await res.json()).error || '移动失败');
-          closeAllSheets();
-          showToast('已移动到目标文件夹');
-          await fetchFolder(state.currentFolderId, false);
-        } catch (err) {
-          showToast(err.message || '移动失败', true);
-        }
-      });
-      els.moveFolderList.appendChild(btn);
+      openSheet(els.moveSheet);
     });
-
-    openSheet(els.moveSheet);
   }
 
   // ===== 查看 / 追加课件文件 =====
@@ -758,18 +902,23 @@
         setBtn.type = 'button';
         setBtn.className = 'set-entry-btn';
         setBtn.textContent = '设为入口';
-        setBtn.addEventListener('click', async () => {
-          const res = await fetch(`/api/items/${encodeURIComponent(item.id)}`, {
-            method: 'PATCH',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ entryFile: f.path }),
+        setBtn.addEventListener('click', () => {
+          ensureAdminAuth(async () => {
+            const res = await adminFetch(`/api/items/${encodeURIComponent(item.id)}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ entryFile: f.path }),
+            });
+            if (res.ok) {
+              showToast('已更换入口 HTML');
+              const updated = await res.json();
+              renderCourseFiles(updated, files);
+              await fetchFolder(state.currentFolderId, false);
+            } else {
+              const errData = await res.json().catch(() => ({}));
+              showToast(errData.error || '更换入口失败', true);
+            }
           });
-          if (res.ok) {
-            showToast('已更换入口 HTML');
-            const updated = await res.json();
-            renderCourseFiles(updated, files);
-            await fetchFolder(state.currentFolderId, false);
-          }
         });
         li.appendChild(setBtn);
       } else if (isEntry) {
@@ -788,7 +937,7 @@
     Array.from(fileList).forEach((f) => formData.append('files', f, f.name));
     showToast('正在追加文件…');
     try {
-      const res = await fetch(`/api/items/${encodeURIComponent(state.activeFilesItem.id)}/files`, {
+      const res = await adminFetch(`/api/items/${encodeURIComponent(state.activeFilesItem.id)}/files`, {
         method: 'POST',
         body: formData,
       });
@@ -810,6 +959,10 @@
     els.btnBackUp.addEventListener('click', () => {
       const parentId = state.currentFolder ? state.currentFolder.parentId || null : null;
       fetchFolder(parentId);
+    });
+    els.btnLockAdmin.addEventListener('click', () => {
+      clearAdminAuth();
+      showToast('已锁定管理模式');
     });
     els.btnNewFolder.addEventListener('click', openNewFolderSheet);
     els.btnOpenUpload.addEventListener('click', openUploadSheet);
@@ -862,8 +1015,16 @@
     });
 
     // Append files
-    els.btnAppendFiles.addEventListener('click', () => els.inputAppendFiles.click());
+    els.btnAppendFiles.addEventListener('click', () => {
+      ensureAdminAuth(() => els.inputAppendFiles.click());
+    });
     els.inputAppendFiles.addEventListener('change', (e) => appendFilesToCourseware(e.target.files));
+
+    // Auth modal
+    els.btnConfirmAuth.addEventListener('click', submitAdminAuth);
+    els.authPasswordInput.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') submitAdminAuth();
+    });
 
     // Viewer controls
     els.btnViewerBack.addEventListener('click', closeCourseware);

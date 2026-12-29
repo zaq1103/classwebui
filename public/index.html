@@ -78,6 +78,10 @@
       <div id="dockBreadcrumbs" class="dock-breadcrumbs" aria-label="当前路径"></div>
 
       <div class="dock-right">
+        <button id="btnLockAdmin" type="button" class="dock-btn dock-btn-soft hidden" title="锁定管理模式，修改需重新输入密码">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="10" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <span>锁定</span>
+        </button>
         <button id="btnNewFolder" type="button" class="dock-btn dock-btn-soft">
           <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg>
           <span>新建文件夹</span>
@@ -260,6 +264,26 @@
     <div class="sheet-footer">
       <button type="button" class="btn btn-secondary btn-lg" data-action="close-sheets">关闭</button>
       <button id="btnAppendFiles" type="button" class="btn btn-primary btn-lg">追加视频/文件</button>
+    </div>
+  </section>
+
+  <!-- 管理密码验证 底部抽屉 -->
+  <section id="authSheet" class="bottom-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="authSheetTitle">
+    <div class="sheet-handle"></div>
+    <div class="sheet-header">
+      <h2 id="authSheetTitle" class="sheet-title">输入管理密码</h2>
+      <p class="sheet-subtitle">正常观看课件无需密码；上传、移动、重命名或删除课件需要验证</p>
+    </div>
+    <div class="sheet-body">
+      <label class="form-field">
+        <span>管理密码</span>
+        <input id="authPasswordInput" type="password" class="text-input text-input-lg" placeholder="请输入管理密码" autocomplete="current-password" />
+      </label>
+      <p id="authErrorText" class="auth-error hidden"></p>
+    </div>
+    <div class="sheet-footer">
+      <button type="button" class="btn btn-secondary btn-lg" data-action="close-sheets">取消</button>
+      <button id="btnConfirmAuth" type="button" class="btn btn-primary btn-lg">验证并继续</button>
     </div>
   </section>
 

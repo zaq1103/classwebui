@@ -886,6 +886,13 @@ html, body {
   box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14);
 }
 
+.auth-error {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--danger);
+}
+
 .progress-wrap {
   display: flex;
   flex-direction: column;
